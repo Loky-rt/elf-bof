@@ -180,6 +180,12 @@ void BeaconFormatInt(formatp *f, int v) { if(!f||f->length+4>f->size)return; uns
 
 int BeaconIsAdmin(void) { return (geteuid()==0)?1:0; }
 
+/* ── Symbol resolution table — always present ── */
+typedef struct { const char *name; void *func; } bof_api_entry_t;
+
+/* ── Ax* wrappers — omitted when NAX_BOF_STANDALONE is defined ── */
+#ifndef NAX_BOF_STANDALONE
+
 /* ── File system ── */
 
 int AxFstatvfs(int fd, struct statvfs *buf) { return fstatvfs(fd, buf); }
@@ -315,51 +321,6 @@ int AxPoll(void *fds, int n, int ms) { return poll((struct pollfd*)fds,(nfds_t)n
 
 /* ── Async support ── */
 
-extern int nax_async_get_stop_fd(void);
-int BeaconGetStopJobEvent(void) { return nax_async_get_stop_fd(); }
-
-/* ── Inter-BOF shared globals ── */
-
-#define MAX_GLOBALS 16
-static struct { const char *key; void *ptr; } g_bof_globals[MAX_GLOBALS];
-static int g_bof_nglobals = 0;
-static pthread_mutex_t g_bof_globals_mu = PTHREAD_MUTEX_INITIALIZER;
-
-void *AxGetGlobal(const char *key) {
-    if (!key) return NULL;
-    pthread_mutex_lock(&g_bof_globals_mu);
-    void *result = NULL;
-    for (int i = 0; i < g_bof_nglobals; i++) {
-        if (strcmp(g_bof_globals[i].key, key) == 0) {
-            result = g_bof_globals[i].ptr;
-            break;
-        }
-    }
-    pthread_mutex_unlock(&g_bof_globals_mu);
-    return result;
-}
-
-void AxSetGlobal(const char *key, void *ptr) {
-    if (!key) return;
-    pthread_mutex_lock(&g_bof_globals_mu);
-    for (int i = 0; i < g_bof_nglobals; i++) {
-        if (strcmp(g_bof_globals[i].key, key) == 0) {
-            g_bof_globals[i].ptr = ptr;
-            pthread_mutex_unlock(&g_bof_globals_mu);
-            return;
-        }
-    }
-    if (g_bof_nglobals < MAX_GLOBALS) {
-        g_bof_globals[g_bof_nglobals].key = key;
-        g_bof_globals[g_bof_nglobals].ptr = ptr;
-        g_bof_nglobals++;
-    }
-    pthread_mutex_unlock(&g_bof_globals_mu);
-}
-
-/* ── Symbol resolution table ── */
-
-typedef struct { const char *name; void *func; } bof_api_entry_t;
 
 /* ── Process control ── */
 
@@ -521,6 +482,46 @@ struct tm *AxLocaltime(const time_t *timer) {
     return localtime(timer);
 }
 
+#endif /* NAX_BOF_STANDALONE — end of Ax* libc wrapper implementations */
+
+/* ── Inter-BOF shared globals — SDK internal, always present ── */
+
+#define MAX_GLOBALS 16
+static struct { const char *key; void *ptr; } g_bof_globals[MAX_GLOBALS];
+static int g_bof_nglobals = 0;
+static pthread_mutex_t g_bof_globals_mu = PTHREAD_MUTEX_INITIALIZER;
+
+void *AxGetGlobal(const char *key) {
+    if (!key) return NULL;
+    pthread_mutex_lock(&g_bof_globals_mu);
+    void *result = NULL;
+    for (int i = 0; i < g_bof_nglobals; i++) {
+        if (strcmp(g_bof_globals[i].key, key) == 0) {
+            result = g_bof_globals[i].ptr;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_bof_globals_mu);
+    return result;
+}
+
+void AxSetGlobal(const char *key, void *ptr) {
+    if (!key) return;
+    pthread_mutex_lock(&g_bof_globals_mu);
+    for (int i = 0; i < g_bof_nglobals; i++) {
+        if (strcmp(g_bof_globals[i].key, key) == 0) {
+            g_bof_globals[i].ptr = ptr;
+            pthread_mutex_unlock(&g_bof_globals_mu);
+            return;
+        }
+    }
+    if (g_bof_nglobals < MAX_GLOBALS) {
+        g_bof_globals[g_bof_nglobals].key = key;
+        g_bof_globals[g_bof_nglobals].ptr = ptr;
+        g_bof_nglobals++;
+    }
+    pthread_mutex_unlock(&g_bof_globals_mu);
+}
 
 static bof_api_entry_t bof_api_table[] = {
     {"BeaconDataParse",      (void*)BeaconDataParse},
@@ -539,6 +540,7 @@ static bof_api_entry_t bof_api_table[] = {
     {"BeaconFormatInt",      (void*)BeaconFormatInt},
     {"BeaconIsAdmin",        (void*)BeaconIsAdmin},
     {"BeaconGetStopJobEvent", (void*)BeaconGetStopJobEvent},
+#ifndef NAX_BOF_STANDALONE
     {"AxOpenFile",           (void*)AxOpenFile},
     {"AxStatvfs",            (void*)AxStatvfs},
     {"AxFstatvfs",           (void*)AxFstatvfs},
@@ -626,8 +628,6 @@ static bof_api_entry_t bof_api_table[] = {
     {"AxIoUringSetup",       (void*)AxIoUringSetup},
     {"AxIoUringEnter",       (void*)AxIoUringEnter},
     {"AxIoUringRegister",    (void*)AxIoUringRegister},
-    {"AxGetGlobal",          (void*)AxGetGlobal},
-    {"AxSetGlobal",          (void*)AxSetGlobal},
     {"AxWriteFile",          (void*)AxWriteFile},
     /* MAPPING OF LIBC FUNCTIONS FOR ARM64 — firmas POSIX (size_t) */
     {"memset",               (void*)AxMemset},
@@ -645,6 +645,10 @@ static bof_api_entry_t bof_api_table[] = {
     {"snprintf",             (void*)AxSnprintf},
     {"vsnprintf",            (void*)vsnprintf},
     {"AxLocaltime",          (void*)AxLocaltime},
+#endif /* NAX_BOF_STANDALONE — end of Ax* libc wrapper table entries */
+    /* Inter-BOF globals — SDK internal, always present */
+    {"AxGetGlobal",          (void*)AxGetGlobal},
+    {"AxSetGlobal",          (void*)AxSetGlobal},
     {NULL, NULL}
 };
 

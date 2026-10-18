@@ -74,6 +74,31 @@ lib/
 ├── libelf_bof_arm64.a
 ```
 
+### Standalone mode (`-DNAX_BOF_STANDALONE`)
+
+By default the SDK includes the full `Ax*` wrapper API — convenience functions like `AxOpenFile`, `AxMalloc`, `AxSocket`, `AxStrlen`, etc. that wrap common libc and syscall functions. They exist purely to make BOF development easier: instead of resolving `open` dynamically, a BOF developer can call `AxOpenFile` directly. These wrappers have no dependency on any specific C2 agent — any agent that integrates this SDK can expose them.
+
+If you prefer BOFs that do not rely on the `Ax*` wrappers at all — for example to keep BOF binaries leaner or to enforce use of the dynamic resolution system — compile with `-DNAX_BOF_STANDALONE` to strip all `Ax*` declarations, implementations and symbol table entries. BOFs must then resolve functions directly using the `LIBRARY$Function` syntax that the ELF BOF loader resolves at runtime (e.g. `LIBC$open`, `LIBC$malloc`). The `Beacon*` API remains fully available in both modes.
+
+```bash
+make standalone          # Both architectures, standalone
+make standalone-x64      # x64 only
+make standalone-arm64    # ARM64 only
+```
+
+Output:
+
+```
+lib/
+├── libelf_bof_x64.a
+├── libelf_bof_arm64.a
+```
+
+| Mode | `Beacon*` API | `Ax*` wrappers | `AxGetGlobal` / `AxSetGlobal` |
+|---|---|---|---|
+| Default (`make`) | ✓ | ✓ | ✓ |
+| Standalone (`make standalone`) | ✓ | ✗ | ✓ |
+
 If a cross-compiler is not installed, the target fails with the exact package name to install.
 
 ---
@@ -732,6 +757,35 @@ BOF calls LIBC$opendir("/etc")
 ```
 
 After the first call, the DSO cache is populated. Subsequent resolutions only perform the hash walk (~nanoseconds).
+
+#### Functions that cannot be resolved dynamically
+
+Not every libc function is exported as a symbol in `libc.so`. Functions that the compiler implements as **builtins or inline expansions** — `strlen`, `memset`, `memcpy`, `memcmp`, `memmove`, `strcmp`, `strcpy`, `strncpy`, `snprintf`, etc. — are typically absent from the DSO's export table. Attempting to resolve them with `LIBC$strlen` or similar will fail at runtime with `Unresolved: LIBC$strlen`.
+
+**In default mode** the `Ax*` wrappers (`AxStrlen`, `AxMemset`, `AxStrcmp`, etc.) cover this gap — they are registered in the SDK's own symbol table and available to every BOF without dynamic resolution.
+
+**In standalone mode** (or when writing portable BOFs without `Ax*` wrappers), implement these functions inline in the BOF itself. This is the safest approach regardless of build mode, since it has no runtime dependency at all:
+
+```c
+/* Portable inline implementations — no symbol resolution required */
+static int bof_strlen(const char *s) {
+    int n = 0; while (s && s[n]) n++; return n;
+}
+static void bof_memset(void *s, int c, int n) {
+    unsigned char *p = s; while (n-- > 0) *p++ = (unsigned char)c;
+}
+static int bof_strncmp(const char *a, const char *b, int n) {
+    while (n-- > 0) {
+        if ((unsigned char)*a != (unsigned char)*b)
+            return (unsigned char)*a - (unsigned char)*b;
+        if (!*a) return 0;
+        a++; b++;
+    }
+    return 0;
+}
+```
+
+Functions that **are** reliably exported and resolvable via `LIBC$`: `open`, `close`, `read`, `write`, `malloc`, `free`, `stat`, `access`, `rename`, `unlink`, `opendir`, `readdir`, `closedir`, `getpid`, `getuid`, `getenv`, `getcwd`, `strerror`, `printf`, `fprintf` and most non-trivial libc functions.
 
 #### Usage in a BOF
 

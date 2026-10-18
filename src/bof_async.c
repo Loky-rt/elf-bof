@@ -34,6 +34,12 @@ int nax_async_get_stop_fd(void) {
     return tls_stop_fd;
 }
 
+/* Exposed to BOFs via the symbol table — returns the stop fd for this
+ * async job, allowing the BOF to check for cooperative cancellation. */
+int BeaconGetStopJobEvent(void) {
+    return tls_stop_fd;
+}
+
 /* ── Worker thread ── */
 
 static void *bof_worker(void *param) {
